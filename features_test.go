@@ -1095,3 +1095,46 @@ func TestFdatasync(t *testing.T) {
 		t.Fatalf("expected 42, got %d", v)
 	}
 }
+
+// TestEmptyBlob verifies that a zero-length BLOB reads back as an empty
+// []byte rather than nil (modernc.org/sqlite v1.63.0+), so it no longer
+// scans like NULL and can round-trip through a NOT NULL column.
+func TestEmptyBlob(t *testing.T) {
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "empty_blob.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer db.Close()
+
+	if _, err := db.Exec("CREATE TABLE t (v BLOB NOT NULL)"); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := db.Exec("INSERT INTO t (v) VALUES (?)", []byte{}); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	var got []byte
+	if err := db.QueryRow("SELECT v FROM t").Scan(&got); err != nil {
+		t.Fatalf("query: %v", err)
+	}
+	if got == nil {
+		t.Fatal("zero-length BLOB scanned as nil")
+	}
+	if len(got) != 0 {
+		t.Fatalf("got %d bytes, want 0", len(got))
+	}
+
+	// NULL still scans as nil.
+	if _, err := db.Exec("CREATE TABLE n (v BLOB)"); err != nil {
+		t.Fatalf("create n: %v", err)
+	}
+	if _, err := db.Exec("INSERT INTO n (v) VALUES (NULL)"); err != nil {
+		t.Fatalf("insert null: %v", err)
+	}
+	if err := db.QueryRow("SELECT v FROM n").Scan(&got); err != nil {
+		t.Fatalf("query null: %v", err)
+	}
+	if got != nil {
+		t.Fatalf("NULL scanned as %v, want nil", got)
+	}
+}

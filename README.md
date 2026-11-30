@@ -82,6 +82,25 @@ Well, it's slower than CGo implementation, but not terribly. See the [bechmark o
      compatibility; use `modernc.org/sqlite` directly to install a page
      cache.
    - **Virtual tables** — `sqlite.RegisterVirtualTable` (pure-Go `vtab` modules)
+   - **SQLite VFS** (modernc.org/sqlite ≥ v1.63.0) — `sqlite.RegisterVFS`
+     registers a Go VFS a database can be **written** through, with SQLite's
+     file locking implemented between the connections of the process. Give
+     the returned name as the `vfs` DSN parameter:
+     ```go
+     name, vfsFS, err := sqlite.RegisterVFS(myVFS)
+     if err != nil { return err }
+     defer vfsFS.Close() // after closing the databases opened through it
+     db, err := sql.Open("sqlite", "file:test.db?vfs="+name)
+     ```
+     Implement `sqlite.VFS` and `sqlite.File`; the `sqlite.Open*`,
+     `sqlite.Access*` and `sqlite.Sync*` constants carry SQLite's flag
+     values. The VFS must be safe for concurrent use and must not run SQL
+     on a connection going through itself. Files stay in memory, so WAL
+     needs `locking_mode=EXCLUSIVE` in the DSN and a pool of one connection.
+     `sqlite.NewVFS` registers a read-only VFS backed by a Go `fs.FS`;
+     `sqlite.ErrFull` reports a full storage from `WriteAt`, and
+     `(*sqlite.FS).Close` returns `sqlite.ErrInUse` while a database is
+     still open through the VFS.
    - **sqlite-vec vector search** — available out of the box via the `vec0`
      virtual table and `vec_*` SQL functions (no extra setup)
    - **Online backup / restore** — `sqlite.NewBackup` / `sqlite.NewRestore`
@@ -162,7 +181,20 @@ Well, it's slower than CGo implementation, but not terribly. See the [bechmark o
     `sqlite.ErrFdatasyncUnavailable`.
 
 # Releases
-- Latest: **v1.16.6**
+- Latest: **v1.16.7**
+  - Underlying engine bumped to modernc.org/sqlite **v1.63.0** (SQLite 3.54.1).
+    Newly exposed: a **writable Go VFS** — `sqlite.RegisterVFS` /
+    `sqlite.NewVFS` with the `sqlite.VFS`, `sqlite.File`, `sqlite.FS` types,
+    the `sqlite.Open*` / `sqlite.Access*` / `sqlite.Sync*` flags and
+    `sqlite.ErrFull` / `sqlite.ErrInUse` (upstream v1.63.0). A database can
+    now be read and written through a Go VFS named by the `vfs` DSN
+    parameter, with SQLite locking handled in-process. Upstream also opens
+    connections with `SQLITE_OPEN_NOMUTEX` for faster row scans, reads a
+    zero-length BLOB as an empty `[]byte` instead of nil, and fixes TEXT
+    values with NUL reaching functions and virtual tables whole, the
+    pre-update hook on unreadable rows, and `vfs.New` with a `-journal`
+    file next to the database.
+- v1.16.6
   - Underlying engine bumped to modernc.org/sqlite **v1.62.0** (SQLite 3.54.1,
     `modernc.org/libc` v1.80.1, now also built and tested on **illumos/amd64**).
     Newly exposed: **`fdatasync(2)` commits** —
