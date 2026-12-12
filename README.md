@@ -179,9 +179,45 @@ Well, it's slower than CGo implementation, but not terribly. See the [bechmark o
     default; may be changed at any time and affects open connections. Honored
     on Linux, FreeBSD, illumos and NetBSD; on macOS and Windows it returns
     `sqlite.ErrFdatasyncUnavailable`.
+  - **Encrypted storage (AES-256-XTS)** (modernc.org/sqlite ≥ v1.64.0) —
+    `sqlite.RegisterXTS(base, key)` registers a VFS that keeps a database,
+    its rollback journal and its temporary files encrypted on the storage
+    (AES-256-XTS), on top of SQLite's own VFS or a registered Go VFS:
+    ```go
+    name, closer, err := sqlite.RegisterXTS("", key) // key: sqlite.XTSKeySize bytes
+    if err != nil { return err }
+    defer closer.Close() // fails with sqlite.ErrXTSInUse while a file is open
+    db, err := sql.Open("sqlite", "file:test.db?vfs="+name)
+    ```
+    Nothing readable is written to the storage; the key never appears in a
+    DSN. The encrypted VFS has no write-ahead log yet, and this driver adds
+    `_journal_mode=wal` by default — pass `_journal_mode=delete` explicitly
+    in the DSN when opening a database through it. A database opened with a
+    wrong key reads as a damaged one, not as a permission error.
+  - **Cross-registration VFS locking** (modernc.org/sqlite ≥ v1.64.0) —
+    a `sqlite.VFS` may implement `sqlite.LockOpener`, returning a
+    `sqlite.Locker` per database, so its databases can be locked against
+    other processes and other registrations of the same storage. A VFS
+    without it works as before, with its databases kept apart only inside
+    one registration; `sqlite.LockNone` / `LockShared` / `LockReserved` /
+    `LockPending` / `LockExclusive` and `sqlite.ErrBusy` carry SQLite's
+    lock levels and busy error.
 
 # Releases
-- Latest: **v1.16.7**
+- Latest: **v1.16.8**
+  - Underlying engine bumped to modernc.org/sqlite **v1.64.0** (SQLite 3.54.1).
+    Newly exposed: **encrypted storage** — `sqlite.RegisterXTS` with
+    `sqlite.XTSKeySize` / `sqlite.ErrXTSInUse` (upstream `vfs/xts`,
+    AES-256-XTS on top of any registered VFS), and **cross-registration
+    locking** — `sqlite.LockOpener` / `sqlite.Locker`, the
+    `sqlite.LockNone`…`LockExclusive` levels and `sqlite.ErrBusy`, so a Go
+    VFS can lock its databases against other processes and other
+    registrations of the same storage. Upstream also finalizes statements
+    left open when a connection closes, scans rows without boxing numbers
+    on Go 1.27, prepares `*sql.Stmt` statements with
+    `SQLITE_PREPARE_PERSISTENT` (lookaside memory stays free), and
+    deprecates windows/386.
+- v1.16.7
   - Underlying engine bumped to modernc.org/sqlite **v1.63.0** (SQLite 3.54.1).
     Newly exposed: a **writable Go VFS** — `sqlite.RegisterVFS` /
     `sqlite.NewVFS` with the `sqlite.VFS`, `sqlite.File`, `sqlite.FS` types,

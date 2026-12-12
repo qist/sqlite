@@ -127,3 +127,72 @@ func RegisterVFS(v VFS) (name string, vfsFS *FS, err error) {
 func NewVFS(fsys fs.FS) (name string, vfsFS *FS, err error) {
 	return mvfs.New(fsys)
 }
+
+// ---------------------------------------------------------------------------
+// Cross-registration locking (modernc.org/sqlite v1.64.0+)
+// ---------------------------------------------------------------------------
+
+// LockLevel is a level of SQLite's file locking, described in
+// https://www.sqlite.org/lockingv3.html. The values are SQLite's.
+type LockLevel = mvfs.LockLevel
+
+// The lock levels. A database is read under LockShared and written under
+// LockExclusive; LockReserved announces a writer while others still read,
+// and LockPending keeps new readers out while the writer waits for the
+// ones that are in.
+const (
+	LockNone      = mvfs.LockNone
+	LockShared    = mvfs.LockShared
+	LockReserved  = mvfs.LockReserved
+	LockPending   = mvfs.LockPending
+	LockExclusive = mvfs.LockExclusive
+)
+
+// ErrBusy is what Locker.Lock returns, alone or wrapped, when another
+// Locker holds a lock that is in the way. SQLite then reports SQLITE_BUSY,
+// and its busy handler decides whether to ask again.
+var ErrBusy = mvfs.ErrBusy
+
+// LockOpener is implemented by a VFS whose databases can be opened from
+// outside the registration: by another process, or through a second
+// registration of the same storage. Without it the package keeps apart
+// only the connections that go through one registration, see RegisterVFS.
+//
+// OpenLock returns the lock of the database called name, a name
+// VFS.FullPathname returned. It is called after the Open of the first file
+// the registration has on the database, whatever the mode of that Open, and
+// the Locker serves every connection that opens the database from then on;
+// it is closed after the last file on the database. A nil Locker with a nil
+// error means that nothing outside the registration can open this database.
+// A Locker returned together with an error is closed.
+type LockOpener = mvfs.LockOpener
+
+// Locker is the lock one registration holds on one database against every
+// other Locker of that database, in this process or in another.
+//
+// The package runs SQLite's locking between the connections of the
+// registration itself and calls the Locker only when the lock of all of
+// them together has to change: Lock(LockShared) for the first reader,
+// Unlock(LockNone) after the last, and the steps of a writer in between.
+// The calls for one database never overlap.
+//
+// What a Locker must keep to, where held means held by another Locker:
+//
+//   - LockShared is refused while LockPending or LockExclusive is held.
+//     The decision is atomic: a reader that was let in is in before a
+//     writer can take LockExclusive.
+//   - LockReserved is refused while LockReserved or more is held.
+//   - LockPending is asked for only by the holder of LockReserved. It may
+//     be refused for a moment, as it is by the way SQLite's own VFS lets
+//     a reader in.
+//   - LockExclusive is refused while any lock is held.
+//   - A refusal changes nothing: the lock is what it was before the call.
+//   - Unlock(LockShared) keeps the database locked for reading all the
+//     time: it must not release the lock and take it again.
+//   - A Locker whose process died holds nothing.
+//   - Two Lockers of one database are two lockers, also in one process.
+//
+// The methods are called on the goroutine that runs the statement. They
+// must not wait for a lock and must not run SQL on a connection that goes
+// through the same VFS, and a panic in one is not recovered.
+type Locker = mvfs.Locker
